@@ -1,0 +1,15 @@
+# Android/Gradle
+.gradle/
+local.properties
+**/build/
+*.iml
+
+# IDE
+.idea/
+
+# Python cache and envs
+__pycache__/
+.pytest_cache/
+*.pyc
+.venv/
+server_stub/.venv/
