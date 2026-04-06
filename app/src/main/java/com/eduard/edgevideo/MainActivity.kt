@@ -3,7 +3,6 @@ package com.eduard.edgevideo
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.CameraSelector
@@ -18,6 +17,7 @@ import com.eduard.edgevideo.data.network.EventPublisher
 import com.eduard.edgevideo.data.network.NetworkModule
 import com.eduard.edgevideo.databinding.ActivityMainBinding
 import com.eduard.edgevideo.inference.TFLitePersonDetector
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -34,6 +34,7 @@ class MainActivity : AppCompatActivity() {
     private val frameIndex = AtomicLong(0)
     private val analyzerExecutor = Executors.newSingleThreadExecutor()
     private val sessionId = UUID.randomUUID().toString()
+    private val deviceId by lazy { getOrCreateDeviceId() }
 
     private val cameraPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -41,7 +42,7 @@ class MainActivity : AppCompatActivity() {
         if (granted) {
             startCamera()
         } else {
-            binding.modelStatusText.text = "Camera permission denied"
+            binding.modelStatusText.text = getString(R.string.camera_permission_denied)
         }
     }
 
@@ -52,9 +53,9 @@ class MainActivity : AppCompatActivity() {
 
         detector = TFLitePersonDetector(this)
         binding.modelStatusText.text = if (detector.isModelReady()) {
-            "Model: ready (${TFLitePersonDetector.MODEL_PATH})"
+            getString(R.string.model_ready, TFLitePersonDetector.MODEL_PATH)
         } else {
-            "Model missing. Add assets/models/person_detection.tflite"
+            getString(R.string.model_missing)
         }
 
         if (hasCameraPermission()) {
@@ -66,7 +67,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             while (isActive) {
                 val pending = publisher.pendingCount()
-                binding.networkText.text = "Server queue: $pending"
+                binding.networkText.text = getString(R.string.server_queue, pending)
                 publisher.flush()
                 delay(3000)
             }
@@ -81,7 +82,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startCamera() {
-        val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
+        val cameraProviderFuture: ListenableFuture<ProcessCameraProvider> =
+            ProcessCameraProvider.getInstance(this)
 
         cameraProviderFuture.addListener({
             val cameraProvider = cameraProviderFuture.get()
@@ -112,7 +114,7 @@ class MainActivity : AppCompatActivity() {
                 val result = detector.detect(bitmap)
                 val event = InferenceEvent(
                     sessionId = sessionId,
-                    deviceId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID),
+                    deviceId = deviceId,
                     timestampEpochMs = System.currentTimeMillis(),
                     frameIndex = currentFrame,
                     inferenceLatencyMs = result.latencyMs,
@@ -122,9 +124,13 @@ class MainActivity : AppCompatActivity() {
 
                 lifecycleScope.launch {
                     val sent = withContext(Dispatchers.IO) { publisher.publish(event) }
-                    binding.personCountText.text = "Persons: ${result.detectedPersons}"
-                    binding.latencyText.text = "Latency: ${result.latencyMs} ms"
-                    binding.networkText.text = if (sent) "Server: event sent" else "Server: queued (offline?)"
+                    binding.personCountText.text = getString(R.string.persons_count, result.detectedPersons)
+                    binding.latencyText.text = getString(R.string.latency_ms, result.latencyMs)
+                    binding.networkText.text = if (sent) {
+                        getString(R.string.server_event_sent)
+                    } else {
+                        getString(R.string.server_queued)
+                    }
                 }
             }
 
@@ -141,6 +147,22 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         analyzerExecutor.shutdown()
+    }
+
+    private fun getOrCreateDeviceId(): String {
+        val prefs = getSharedPreferences("device_prefs", MODE_PRIVATE)
+        val existing = prefs.getString(KEY_DEVICE_ID, null)
+        if (!existing.isNullOrBlank()) {
+            return existing
+        }
+
+        val generated = UUID.randomUUID().toString()
+        prefs.edit().putString(KEY_DEVICE_ID, generated).apply()
+        return generated
+    }
+
+    companion object {
+        private const val KEY_DEVICE_ID = "device_id"
     }
 }
 

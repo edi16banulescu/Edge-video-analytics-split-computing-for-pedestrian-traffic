@@ -28,6 +28,24 @@ Phase 1 focuses on a practical MVP:
   - `http://10.0.2.2:8000/`
   - Change in `app/src/main/java/com/eduard/edgevideo/data/network/NetworkModule.kt` when testing on real device.
 
+## Build / Run Requirements
+
+- Android Studio with the bundled JDK, or any JDK 17+ compatible with Gradle.
+- Android SDK installed with `android-36` available in `local.properties` setup.
+- A running emulator or a USB-connected device with Developer Options + USB debugging enabled.
+
+Current validated toolchain in this workspace:
+- Gradle: `8.11.1`
+- Android Gradle Plugin: `8.9.1`
+- Kotlin Android plugin: `2.1.20`
+
+## Current Device / Emulator Notes
+
+- For the emulator, `10.0.2.2` points to your host machine, so the mock server can run locally.
+- For a physical device, replace the base URL with your PC LAN IP in `NetworkModule.kt`.
+- If Android Studio says “no target device found”, start an emulator from Device Manager or connect a phone and enable USB debugging.
+- The camera preview requires runtime permission; if prompted, allow it.
+
 ### Add Model File
 
 Put your model at:
@@ -63,7 +81,7 @@ Example payload:
 ### 1) Run mock server
 
 ```powershell
-Set-Location "C:\Users\Eduard\StudioProjects\Edge-video-analytics-split-computing-for-pedestrian-traffic\server_stub"
+Set-Location "C:\Users\Eduard\Desktop\FACULTATE\Edge-video-analytics-split-computing-for-pedestrian-traffic\server_stub"
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
@@ -73,7 +91,7 @@ uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ### 2) Validate mock server tests
 
 ```powershell
-Set-Location "C:\Users\Eduard\StudioProjects\Edge-video-analytics-split-computing-for-pedestrian-traffic\server_stub"
+Set-Location "C:\Users\Eduard\Desktop\FACULTATE\Edge-video-analytics-split-computing-for-pedestrian-traffic\server_stub"
 .\.venv\Scripts\Activate.ps1
 python -m pytest -q
 ```
@@ -84,6 +102,13 @@ python -m pytest -q
 - Let Gradle sync.
 - Add the TFLite model to `app/src/main/assets/models/person_detection.tflite`.
 - Run on emulator/device with camera permission.
+
+Or from terminal:
+
+```powershell
+Set-Location "C:\Users\Eduard\Desktop\FACULTATE\Edge-video-analytics-split-computing-for-pedestrian-traffic"
+.\gradlew.bat clean :app:assembleDebug
+```
 
 ## Suggested Next Steps
 

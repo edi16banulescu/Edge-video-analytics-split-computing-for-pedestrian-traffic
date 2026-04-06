@@ -1,4 +1,12 @@
 <resources>
     <string name="app_name">Edge Video Analytics</string>
+    <string name="camera_permission_denied">Camera permission denied</string>
+    <string name="model_ready">Model: ready (%1$s)</string>
+    <string name="model_missing">Model missing. Add assets/models/person_detection.tflite</string>
+    <string name="server_queue">Server queue: %1$d</string>
+    <string name="persons_count">Persons: %1$d</string>
+    <string name="latency_ms">Latency: %1$d ms</string>
+    <string name="server_event_sent">Server: event sent</string>
+    <string name="server_queued">Server: queued (offline?)</string>
 </resources>
 
