@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit
 
 object NetworkModule {
     // For Android emulator use 10.0.2.2; replace with your server IP later.
-    private const val BASE_URL = "http://10.0.2.2:8000/"
+    private const val BASE_URL = "https://catherina-monocable-bobbye.ngrok-free.dev"
 
     private val httpClient: OkHttpClient by lazy {
         val logger = HttpLoggingInterceptor().apply {

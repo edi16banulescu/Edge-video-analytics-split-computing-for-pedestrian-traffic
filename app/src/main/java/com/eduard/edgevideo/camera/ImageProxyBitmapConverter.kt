@@ -15,20 +15,28 @@ object ImageProxyBitmapConverter {
         val vBuffer = image.planes[2].buffer
 
         val ySize = yBuffer.remaining()
-        val uSize = uBuffer.remaining()
-        val vSize = vBuffer.remaining()
-
-        val nv21 = ByteArray(ySize + uSize + vSize)
+        val nv21 = ByteArray(image.width * image.height * 3 / 2)
         yBuffer.get(nv21, 0, ySize)
-        vBuffer.get(nv21, ySize, vSize)
-        uBuffer.get(nv21, ySize + vSize, uSize)
+
+        if (image.planes[1].pixelStride == 2) {
+            // Semi-planar (most Android devices): vBuffer already contains interleaved VU data
+            val vBytes = ByteArray(vBuffer.remaining()).also { vBuffer.get(it) }
+            System.arraycopy(vBytes, 0, nv21, ySize, vBytes.size.coerceAtMost(nv21.size - ySize))
+        } else {
+            // Fully planar (rare): interleave V and U manually
+            val vBytes = ByteArray(vBuffer.remaining()).also { vBuffer.get(it) }
+            val uBytes = ByteArray(uBuffer.remaining()).also { uBuffer.get(it) }
+            var offset = ySize
+            for (i in vBytes.indices) {
+                if (offset < nv21.size) nv21[offset++] = vBytes[i]
+                if (i < uBytes.size && offset < nv21.size) nv21[offset++] = uBytes[i]
+            }
+        }
 
         val yuvImage = YuvImage(nv21, ImageFormat.NV21, image.width, image.height, null)
         val out = ByteArrayOutputStream()
         yuvImage.compressToJpeg(Rect(0, 0, image.width, image.height), 80, out)
-        val jpegBytes = out.toByteArray()
-
-        return BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
+        return BitmapFactory.decodeByteArray(out.toByteArray(), 0, out.size())
     }
 }
 

@@ -1,41 +1,44 @@
 package com.eduard.edgevideo.data.network
 
+import javax.inject.Inject
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import com.eduard.edgevideo.data.local.PendingEventDao
+import com.eduard.edgevideo.data.local.toEntity
 import com.eduard.edgevideo.data.model.InferenceEvent
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import com.eduard.edgevideo.worker.UploadWorker
+import java.util.concurrent.TimeUnit
 
-class EventPublisher(
-    private val api: InferenceApi
+class EventPublisher @Inject constructor(
+    private val dao: PendingEventDao,
+    private val workManager: WorkManager,
 ) {
-    private val mutex = Mutex()
-    private val backlog = ArrayDeque<InferenceEvent>()
-
-    suspend fun publish(event: InferenceEvent): Boolean {
-        mutex.withLock {
-            backlog.addLast(event)
-        }
-        return flush()
+    suspend fun publish(event: InferenceEvent) {
+        dao.insert(event.toEntity())
+        enqueueUpload()
     }
 
-    suspend fun flush(): Boolean {
-        return mutex.withLock {
-            var allSent = true
-            while (backlog.isNotEmpty()) {
-                val response = runCatching {
-                    api.postInferenceEvent(backlog.first())
-                }.getOrNull()
+    fun flush() = enqueueUpload()
 
-                if (response?.isSuccessful == true) {
-                    backlog.removeFirst()
-                } else {
-                    allSent = false
-                    break
-                }
-            }
-            allSent
-        }
+    suspend fun pendingCount(): Int = dao.count()
+
+    private fun enqueueUpload() {
+        val request = OneTimeWorkRequestBuilder<UploadWorker>()
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+            )
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
+            .build()
+        workManager.enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.KEEP, request)
     }
 
-    suspend fun pendingCount(): Int = mutex.withLock { backlog.size }
+    companion object {
+        private const val WORK_NAME = "inference-upload"
+    }
 }
-

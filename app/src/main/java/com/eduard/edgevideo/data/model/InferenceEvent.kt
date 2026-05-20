@@ -8,6 +8,7 @@ data class InferenceEvent(
     val inferenceLatencyMs: Long,
     val detectedPersons: Int,
     val averageConfidence: Float,
-    val appVersion: String = "0.1.0-mvp"
+    val appVersion: String = "0.1.0-mvp",
+    val networkRttMs: Long = 0,
 )
 

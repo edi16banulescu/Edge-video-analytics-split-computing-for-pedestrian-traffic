@@ -10,6 +10,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.MappedByteBuffer
 import java.nio.channels.FileChannel
+import androidx.core.graphics.scale
 
 class TFLitePersonDetector(context: Context) : Closeable {
     private val interpreter: Interpreter?
@@ -98,10 +99,10 @@ class TFLitePersonDetector(context: Context) : Closeable {
         val count = outputCountIndex?.let { FloatArray(1) }
 
         val outputs = mutableMapOf<Int, Any>()
-        if (boxes != null && outputBoxesIndex != null) outputs[outputBoxesIndex] = boxes
-        if (scores != null && outputScoresIndex != null) outputs[outputScoresIndex] = scores
-        if (classes != null && outputClassesIndex != null) outputs[outputClassesIndex] = classes
-        if (count != null && outputCountIndex != null) outputs[outputCountIndex] = count
+        if (boxes != null) outputs[outputBoxesIndex] = boxes
+        if (scores != null) outputs[outputScoresIndex] = scores
+        if (classes != null) outputs[outputClassesIndex] = classes
+        if (count != null) outputs[outputCountIndex] = count
 
         runCatching {
             tfLite.runForMultipleInputsOutputs(arrayOf(inputBuffer), outputs)
@@ -111,7 +112,7 @@ class TFLitePersonDetector(context: Context) : Closeable {
 
         val threshold = 0.35f
         val detectionCount = when {
-            count != null && count.isNotEmpty() -> count[0].toInt().coerceAtLeast(0)
+            count != null && count.isNotEmpty() && count[0] > 0 -> count[0].toInt()
             scores != null && scores.isNotEmpty() -> scores[0].size
             else -> 0
         }
@@ -122,6 +123,9 @@ class TFLitePersonDetector(context: Context) : Closeable {
         for (index in 0 until detectionCount.coerceAtMost(detectionCapacity)) {
             val score = scores?.get(0)?.get(index) ?: continue
             if (score < threshold) continue
+            // class 0 = person in COCO-trained models; skip if a class tensor exists and disagrees
+            val classId = classes?.get(0)?.get(index)?.toInt() ?: 0
+            if (classId != 0) continue
 
             detectedPersons += 1
             confidenceSum += score
@@ -141,7 +145,7 @@ class TFLitePersonDetector(context: Context) : Closeable {
     }
 
     private fun bitmapToInputBuffer(bitmap: Bitmap): ByteBuffer {
-        val resized = Bitmap.createScaledBitmap(bitmap, inputWidth, inputHeight, true)
+        val resized = bitmap.scale(inputWidth, inputHeight)
         val bufferSize = inputWidth * inputHeight * inputChannels * when (inputDataType) {
             DataType.FLOAT32 -> 4
             else -> 1

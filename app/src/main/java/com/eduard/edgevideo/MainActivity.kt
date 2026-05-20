@@ -14,23 +14,25 @@ import androidx.lifecycle.lifecycleScope
 import com.eduard.edgevideo.camera.ImageProxyBitmapConverter
 import com.eduard.edgevideo.data.model.InferenceEvent
 import com.eduard.edgevideo.data.network.EventPublisher
-import com.eduard.edgevideo.data.network.NetworkModule
 import com.eduard.edgevideo.databinding.ActivityMainBinding
 import com.eduard.edgevideo.inference.TFLitePersonDetector
 import com.google.common.util.concurrent.ListenableFuture
-import kotlinx.coroutines.Dispatchers
+import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import javax.inject.Inject
 
+@AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var detector: TFLitePersonDetector
-    private val publisher = EventPublisher(NetworkModule.api)
+
+    @Inject lateinit var publisher: EventPublisher
+
     private val frameIndex = AtomicLong(0)
     private val analyzerExecutor = Executors.newSingleThreadExecutor()
     private val sessionId = UUID.randomUUID().toString()
@@ -66,9 +68,7 @@ class MainActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             while (isActive) {
-                val pending = publisher.pendingCount()
-                binding.networkText.text = getString(R.string.server_queue, pending)
-                publisher.flush()
+                binding.networkText.text = getString(R.string.server_queue, publisher.pendingCount())
                 delay(3000)
             }
         }
@@ -119,18 +119,14 @@ class MainActivity : AppCompatActivity() {
                     frameIndex = currentFrame,
                     inferenceLatencyMs = result.latencyMs,
                     detectedPersons = result.detectedPersons,
-                    averageConfidence = result.averageConfidence
+                    averageConfidence = result.averageConfidence,
                 )
 
                 lifecycleScope.launch {
-                    val sent = withContext(Dispatchers.IO) { publisher.publish(event) }
+                    publisher.publish(event)
                     binding.personCountText.text = getString(R.string.persons_count, result.detectedPersons)
                     binding.latencyText.text = getString(R.string.latency_ms, result.latencyMs)
-                    binding.networkText.text = if (sent) {
-                        getString(R.string.server_event_sent)
-                    } else {
-                        getString(R.string.server_queued)
-                    }
+                    binding.networkText.text = getString(R.string.server_queue, publisher.pendingCount())
                 }
             }
 
@@ -165,4 +161,3 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_DEVICE_ID = "device_id"
     }
 }
-
