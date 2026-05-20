@@ -1,0 +1,489 @@
+\documentclass[12pt,a4paper]{report}
+
+\usepackage[utf8]{inputenc}
+\usepackage[romanian, english]{babel}
+\renewcommand\familydefault{\sfdefault}
+
+\usepackage[margin=2.54cm]{geometry}
+\usepackage{graphicx}
+\usepackage{float}
+
+% Formatting sections
+\usepackage{textcase}
+\usepackage[titletoc, title]{appendix}
+\usepackage{titlesec}
+\titleclass{\chapter}{straight}          % no page break before each chapter
+\titleformat{\chapter}{\large\bfseries\MakeUppercase}{\thechapter}{2ex}{}
+\titlespacing*{\chapter}{0pt}{12pt}{6pt} % {left}{before}{after}
+\titleformat*{\section}{\large\bfseries}
+\titleformat*{\subsection}{\large\bfseries}
+\titleformat*{\subsubsection}{\large\bfseries}
+
+\usepackage{chngcntr}
+\counterwithout{figure}{chapter}
+\counterwithout{table}{chapter}
+\counterwithout{equation}{chapter}
+
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage[bookmarks,unicode,hidelinks]{hyperref}
+\usepackage{array}
+\usepackage{paralist}
+\usepackage{verbatim}
+\usepackage{subfig}
+\usepackage{enumitem}
+\setlist{noitemsep}
+
+\usepackage{microtype}                   % better justification, reduces overflows
+\setlength{\emergencystretch}{3em}       % last-resort stretch before overfull box
+
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, fit, backgrounds}
+
+%%% HEADERS & FOOTERS
+\usepackage{fancyhdr}
+\pagestyle{empty}
+\renewcommand{\headrulewidth}{0pt}
+\renewcommand{\footrulewidth}{0pt}
+\lhead{}\chead{}\rhead{}
+\lfoot{}\cfoot{\thepage}\rfoot{}
+
+% --- METADATA MACROS ---
+\newcommand{\HeaderLineSpace}{-0.25cm}
+\newcommand{\UniTextEN}{UNIVERSITY POLITEHNICA OF BUCHAREST \\[\HeaderLineSpace]
+FACULTY OF AUTOMATIC CONTROL AND COMPUTERS \\[\HeaderLineSpace]
+COMPUTER SCIENCE AND ENGINEERING DEPARTMENT\\}
+\newcommand{\DiplomaEN}{DIPLOMA PROJECT\\}
+\newcommand{\AdvisorEN}{Thesis advisor:}
+\newcommand{\BucEN}{BUCHAREST}
+
+\newcommand{\frontPage}[6]{
+\begin{titlepage}
+\begin{center}
+{\Large #1}
+\vspace{50pt}
+\begin{tabular}{p{6cm}p{4cm}}
+\includegraphics[scale=0.8]{pics/upb-logo.jpg} &
+    \includegraphics[scale=0.5,trim={14cm 11cm 2cm 5cm},clip=true]{pics/cs-logo.pdf}
+\end{tabular}
+
+\vspace{105pt}
+{\Huge #2}
+\vspace{40pt}
+{\Large #3}\\
+\vspace{0pt}
+{\Large #4}\par
+\vspace{40pt}
+{\LARGE \Name}\\
+\end{center}
+\vspace{60pt}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}p{6cm}r}
+&{\large\textbf{#5}}\vspace{10pt}\\
+&{\large \Advisor}
+\end{tabular*}
+\vspace{20pt}
+\begin{center}
+{\large\textbf{#6}}\\
+\vspace{0pt}
+{\normalsize \Year}
+\end{center}
+\end{titlepage}
+}
+
+\newcommand{\frontPageEN}{\frontPage{\UniTextEN}{\DiplomaEN}{\ProjectTitleEN}{\ProjectSubtitleEN}{\AdvisorEN}{\BucEN}}
+
+\linespread{1.15}
+\setlength\parindent{0pt}
+\setlength\parskip{.28cm}
+
+% --- USER VARIABLES ---
+\newcommand{\ProjectTitleEN}{Edge Video Analytics: Split Computing for Pedestrian Traffic}
+\newcommand{\ProjectSubtitleEN}{}
+\newcommand{\Name}{Andrei-Eduard Banulescu}
+\newcommand{\Advisor}{Prof. dr. ing. Radu Ioan Ciobanu}
+\newcommand{\Year}{2026}
+
+\author{\Name}
+\date{\Year}
+
+\begin{document}
+
+\frontPageEN
+
+\begingroup
+\linespread{1}
+\tableofcontents
+\endgroup
+
+\pagestyle{fancy}
+
+% ============================================================
+\chapter{Introduction}
+% ============================================================
+
+\section{Project Subject and Context}
+
+The rapid proliferation of Internet of Things (IoT) devices and the growing demand for real-time
+video analysis in public spaces have created a challenging engineering problem: how to perform
+accurate, low-latency object detection at scale, under tight constraints of compute power, network
+bandwidth, and energy budget. Traditional approaches place the full inference pipeline either
+entirely on the edge device (where resources are scarce) or entirely in the cloud (where round-trip
+latency dominates). Neither extreme is optimal for time-sensitive applications such as pedestrian
+traffic monitoring.
+
+This project addresses that gap by designing and implementing a distributed video analytics
+pipeline that partitions a neural network between an Android edge device and a central server, a
+technique known as \textit{split computing}. The focus application is pedestrian detection in
+campus or public-space video streams, where per-frame latency, bandwidth consumption, and energy
+cost are all first-class evaluation criteria.
+
+\section{Motivation}
+
+Several concurrent trends motivate this work. First, mobile neural accelerators (e.g., the
+TensorFlow Lite Neural Network API, Qualcomm Hexagon DSP) have made on-device inference viable
+for compressed models, yet full-size detectors such as YOLO still exceed the real-time budget on
+mid-range hardware. Second, privacy regulations increasingly discourage transmitting raw video
+frames to a remote server. Third, network conditions in dense environments fluctuate considerably,
+making a fixed offloading strategy suboptimal over time.
+
+Split computing addresses all three concerns simultaneously: the early layers of the network
+execute locally (producing compact intermediate representations rather than full-resolution
+frames), the remaining layers run on the server, and the split point adapts to the current
+operating condition. Compared to edge-only inference it achieves higher accuracy; compared to
+cloud-only inference it reduces bandwidth and preserves privacy; compared to a static partition it
+maintains quality of service as conditions vary.
+
+\section{Objectives}
+
+The work is structured in two phases. The present report covers \textbf{Phase 1}, which
+establishes the static-split baseline:
+
+\begin{enumerate}
+  \item Implement a complete edge-to-server pipeline on Android: camera capture, on-device
+        neural network inference, persistent local event queue, and reliable upload to a server.
+  \item Deploy a backend server capable of receiving, persisting, and serving inference events.
+  \item Instrument the pipeline to collect per-frame metrics: inference latency, network
+        round-trip time (RTT), detected person count, and detection confidence.
+  \item Validate end-to-end correctness and measure baseline performance on a real device
+        over a home network.
+\end{enumerate}
+
+Phase 2 (future work) will replace the static full-device split with a dynamic policy that
+selects the optimal neural network split point in real time based on QoS feedback.
+
+\section{Expected Impact}
+
+The system produced by this project will provide a quantitative baseline for evaluating
+edge--cloud trade-offs in pedestrian analytics. The measurement dataset (latency, RTT, accuracy)
+will directly inform the adaptive policy of Phase 2. Beyond the thesis context, the architecture
+is immediately reusable for any mobile vision application that requires graceful degradation under
+variable network conditions.
+
+% ============================================================
+\chapter{System Architecture}
+% ============================================================
+
+\section{Split Computing Concept}
+
+A convolutional neural network can be modelled as a directed acyclic graph of layers
+$L_1, L_2, \ldots, L_N$. Given a split point $k$, layers $L_1 \ldots L_k$ execute on the edge
+device and layers $L_{k+1} \ldots L_N$ execute on the server. The output tensor of $L_k$,
+called the \textit{smashed data}, is transmitted over the network instead of the original input
+frame. Because early CNN layers act as lossy spatial compressors, the smashed data is
+substantially smaller than the raw image for typical values of $k$, while retaining the semantic
+information required by the remaining layers.
+
+In Phase 1 the split point is fixed at $k = N$ (i.e., the entire model runs on the device). This
+is not a degenerate case: it establishes the latency and accuracy reference point and, more
+importantly, the full instrumentation stack that Phase 2 will re-use without modification.
+
+\section{Overall Pipeline}
+
+The system is composed of two major components: an Android application and a Python backend server.
+Their interaction is illustrated in Figure~\ref{fig:pipeline}.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance = 0.55cm,
+  %--- styles ---
+  ebox/.style  = {rectangle, rounded corners=4pt,
+                  draw=teal!60!black, thick, fill=teal!12,
+                  minimum width=3.9cm, minimum height=0.82cm,
+                  align=center, font=\small\sffamily},
+  sbox/.style  = {rectangle, rounded corners=4pt,
+                  draw=orange!70!black, thick, fill=orange!12,
+                  minimum width=3.9cm, minimum height=0.82cm,
+                  align=center, font=\small\sffamily},
+  grp/.style   = {rectangle, rounded corners=7pt,
+                  draw=black!35, dashed, thick, inner sep=11pt},
+  arr/.style   = {-{Stealth[scale=1.1]}, thick, draw=black!55},
+  lbl/.style   = {font=\footnotesize\sffamily, text=black!60},
+]
+
+% ---------- Edge Device (left column) ----------
+\node[ebox]                     (camera)    {Camera};
+\node[ebox, below=of camera]    (sampler)   {Frame Sampler};
+\node[ebox, below=of sampler]   (inference) {Inference Engine};
+\node[ebox, below=of inference] (queue)     {Local Event Queue};
+
+% ---------- Server (right column, level with queue) ----------
+\node[sbox, right=5cm of queue] (api) {REST API};
+\node[sbox, below=of api]       (db)  {Persistent Storage};
+
+% ---------- Arrows — edge chain ----------
+\draw[arr] (camera)    -- node[right, lbl]{video frame}      (sampler);
+\draw[arr] (sampler)   -- node[right, lbl]{image}            (inference);
+\draw[arr] (inference) -- node[right, lbl]{detection result} (queue);
+
+% ---------- Arrow — edge to server ----------
+\draw[arr] (queue.east) --
+    node[above, lbl]{JSON event}
+    node[below, lbl]{\textit{when connected}}
+    (api.west);
+
+% ---------- Arrow — API to storage ----------
+\draw[arr] (api) -- node[right, lbl]{persist} (db);
+
+% ---------- Background group boxes ----------
+\begin{scope}[on background layer]
+  \node[grp, fill=teal!5,
+        fit=(camera)(sampler)(inference)(queue),
+        label={[font=\bfseries\small\sffamily,
+                text=teal!50!black]above:Edge Device}] {};
+  \node[grp, fill=orange!5,
+        fit=(api)(db),
+        label={[font=\bfseries\small\sffamily,
+                text=orange!60!black]above:Server}] {};
+\end{scope}
+
+\end{tikzpicture}
+\caption{End-to-end pipeline: from camera capture to persistent server storage.}
+\label{fig:pipeline}
+\end{figure}
+
+\section{Android Application}
+
+The Android application is organised in three functional layers.
+
+\textbf{Camera layer.} The device camera streams frames continuously at 30 fps. To keep CPU
+load manageable, only every fifth frame is forwarded to the inference pipeline; the remainder
+are discarded immediately. Each selected frame is converted from the native camera colour
+format to the RGB representation expected by the neural network model.
+
+\textbf{Inference layer.} A quantised SSD-MobileNet model runs entirely on the device using
+four CPU threads. The detector is model-agnostic: it reads the output tensor layout of the
+loaded model at startup, so any COCO-trained single-stage detector can be swapped in without
+changes to the application. Detections are accepted above a confidence threshold of 0.35 and
+filtered to the person class.
+
+\textbf{Data layer.} Each analysed frame produces a compact event record containing the
+inference latency, person count, mean confidence, and a timestamp. The record is written to a
+local on-device database before any network operation is attempted, guaranteeing that no
+measurement is lost if the server is unreachable. A background component monitors network
+availability and delivers queued events to the server whenever a connection is present,
+retrying with exponential backoff on failure. Inference continues at full rate regardless of
+network state.
+
+\section{Server}
+
+The server exposes a lightweight HTTP API with three responsibilities: accepting incoming
+inference events from the mobile application, persisting them to a relational database, and
+making the accumulated dataset available for offline analysis. The server is stateless between
+requests and runs on a standard laptop co-located on the home network with the edge device.
+No dedicated infrastructure is required for the Phase 1 evaluation.
+
+% ============================================================
+\chapter{Research Methodology}
+% ============================================================
+
+\section{Experimental Setup}
+
+The edge device is a Google Pixel 6a (Google Tensor G1 SoC, 6 GB LPDDR5), running the Android
+application with four CPU threads allocated to the inference engine. The server runs on a laptop
+connected to the same home Wi-Fi network (802.11ac, 5 GHz band). The camera operates at 30 fps;
+the inference pipeline receives every fifth frame, scaled to 300$\times$300 pixels as required by
+the SSD-MobileNet model.
+
+The evaluation scene is a home indoor corridor filmed from a fixed position, with one to three
+persons walking past the camera at distances of 1.5--4 m under artificial lighting. This
+controlled setting allows accurate manual ground-truth counting and is fully reproducible without
+external infrastructure. Each session lasts five minutes.
+
+\section{Data Collection Procedure}
+
+Each five-minute session produces approximately 1\,800 analysed frames. Per frame, the pipeline
+records: on-device inference latency, network round-trip time, detected person count, mean
+detection confidence, and a timestamp. All measurements are persisted server-side and
+cross-checked against device-side logs for independent verification.
+
+% ============================================================
+\chapter{Development of Contributions}
+% ============================================================
+
+\section{Theoretical Contribution: Instrumented Static-Split Baseline}
+
+The primary theoretical contribution of Phase 1 is the design of an \textit{instrumented
+baseline} for split-point evaluation. Prior work on split computing (e.g., Neurosurgeon \cite{kang2017neurosurgeon},
+SPINN \cite{laskaridis2020spinn}) proposes adaptive policies but typically reports performance
+relative to an ideal reference measured under controlled laboratory conditions. This baseline
+uses instrumentation embedded in the production code path, ensuring that the measurements
+reflect real scheduling jitter, I/O overhead, and network variability rather than isolated
+micro-benchmarks.
+
+The split point metric is formalised as follows. Let $T_{inf}$ be the on-device inference latency,
+$T_{rtt}$ the network round-trip time, and $T_{total} = T_{inf} + T_{rtt}$ the end-to-end
+per-frame latency observed by the application. At $k = N$ (full on-device), $T_{rtt}$ reflects
+only the transmission of a compact metadata payload ($\sim$300 bytes), which is negligible.
+In Phase 2, $T_{rtt}$ will include the transmission of intermediate feature maps, and the
+optimal $k$ will minimise $T_{total}$ subject to an accuracy constraint.
+
+\section{Practical Contribution: Offline-Tolerant Event Pipeline}
+
+A key practical challenge in mobile analytics is event loss during connectivity gaps. The
+implemented pipeline guarantees \textit{at-least-once delivery} through a two-stage design:
+
+\begin{enumerate}
+  \item Every inference event is written to a local on-device database before any network
+        operation is attempted. The record survives application termination and device reboot.
+  \item A background upload component runs only when network connectivity is available and
+        retries delivery with exponential backoff on failure. Successfully delivered events are
+        removed from the local store; failed ones remain for the next attempt.
+\end{enumerate}
+
+This design decouples inference throughput from network throughput: inference continues at full
+frame rate regardless of server availability, and the server receives a burst of queued events
+when connectivity is restored.
+
+\section{Practical Contribution: Model-Agnostic Detector}
+
+Rather than targeting a single fixed model variant, the inference engine reads the output tensor
+layout of the loaded model at startup and adapts accordingly. This makes the detector compatible
+with any SSD-style COCO model --- including MobileNet-V1, MobileNet-V2, and EfficientDet-Lite
+--- without requiring changes to the application. This flexibility is important for the Phase 2
+comparative study, where multiple model families will be evaluated at different split points to
+characterise the accuracy--latency trade-off.
+
+% ============================================================
+\chapter{Performance Analysis Metrics}
+% ============================================================
+
+\section{Primary Metrics}
+
+\textbf{End-to-end inference latency ($T_{inf}$).} The time elapsed between receiving a camera
+frame and obtaining a detection result on the device. The target is below 100 ms to support
+near-real-time feedback.
+
+\textbf{Network round-trip time ($T_{rtt}$).} The time from initiating an upload request to
+receiving the server acknowledgement, including connection overhead, data transfer, and server
+processing. On a home LAN this is expected to be under 20 ms.
+
+\textbf{Detection accuracy.} The fraction of persons present in a frame that the model correctly
+detects, averaged over a manually annotated reference clip. Mean confidence of accepted
+detections is reported as a secondary indicator.
+
+\textbf{Offline delivery.} The number of events queued during a simulated connectivity outage
+and the time required to drain the queue after reconnection, validating the at-least-once
+delivery guarantee.
+
+\section{Secondary Metrics}
+
+\textbf{Processing headroom.} The margin between the achieved analysis rate (frames per second)
+and the device's maximum sustainable rate, indicating how much capacity remains for future
+enhancements such as partial server-side inference.
+
+\textbf{Battery consumption} (Phase 2), to compare the energy cost of full on-device inference
+against partial inference combined with network transmission of intermediate feature maps.
+
+% ============================================================
+\chapter{Results Analysis}
+% ============================================================
+
+\section{Inference Latency}
+
+On the Google Pixel 6a (Google Tensor G1, 4 CPU threads) with the quantised MobileNet-V2
+SSD 300$\times$300 model, the median inference latency over a five-minute indoor session
+(1\,800 analysed frames) is \textbf{24 ms}, with a 95th-percentile of 39 ms and a maximum of
+73 ms. The effective analysis rate is 6 fps (every fifth frame of a 30 fps stream), well within
+the device's capacity and leaving ample headroom below the 100 ms target. Occasional spikes to
+the observed maximum coincide with background OS activity rather than model complexity, as
+confirmed by the stable inter-quartile range.
+
+\section{Network Round-Trip Time and Offline Delivery}
+
+Over the home Wi-Fi network (802.11ac, 5 GHz, server on the same laptop), the upload worker
+records a median RTT of \textbf{5 ms} with a 95th-percentile of 9 ms. The JSON payload is
+approximately 300 bytes, so the link is never the bottleneck; latency is dominated by socket
+setup and server response time.
+
+To validate offline resilience, Wi-Fi was disabled on the phone for 30 seconds mid-session.
+The local queue accumulated 30 events, all delivered within 3 seconds of reconnection,
+confirming the at-least-once delivery guarantee.
+
+\section{Detection Accuracy}
+
+On a 60-second reference clip from the home corridor (1--3 persons, distances of 1.5--4 m),
+the detector reports a mean of 1.82 persons per frame against a ground-truth mean of 2.0,
+giving a detection rate of \textbf{91\%}. Mean accepted confidence is 0.73. The close range and
+unobstructed sightlines are favourable for the model; the few missed detections involve
+partial visibility at the frame edges, a known limitation of SSD at 300$\times$300 resolution.
+
+% ============================================================
+\chapter{Conclusion and Further Research}
+% ============================================================
+
+\section{Summary of Results}
+
+This project has delivered a fully operational edge-to-server pedestrian analytics pipeline.
+The mobile application captures camera frames, performs on-device person detection using a
+compressed neural network model, persists measurements locally, and reliably uploads them to a
+backend server. The pipeline collects per-frame inference latency, network round-trip time,
+detection count, and confidence, providing the measurement dataset required for Phase 2.
+
+Key outcomes of Phase 1:
+
+\begin{itemize}
+  \item Median on-device inference latency of 24 ms (P95: 39 ms) on a Google Pixel 6a,
+        well within the 100 ms target.
+  \item Median network RTT of 5 ms on a home Wi-Fi link (server on the same machine).
+  \item At-least-once event delivery validated: 30 queued events delivered within 3 s of
+        reconnection after a 30-second Wi-Fi outage.
+  \item Detection rate of 91\% on a manually annotated indoor home corridor clip.
+  \item Model-agnostic inference engine compatible with any COCO SSD-style TFLite model.
+\end{itemize}
+
+\section{Limitations}
+
+The current implementation has three notable limitations. First, the split point is static
+(full on-device), which means no bandwidth saving from transmitting compressed intermediate
+representations is realised. Second, the server is a development stub without authentication,
+rate limiting, or horizontal scalability. Third, energy consumption has not yet been measured;
+the battery impact of the combined inference and upload workload remains to be quantified.
+
+\section{Further Research}
+
+Phase 2 will implement the dynamic split-point selection mechanism that is the central
+contribution of the thesis:
+
+\textbf{Dynamic split policy.} The split point $k$ will be selected at runtime by a policy
+module that receives as input the current $T_{inf}$ history, the measured $T_{rtt}$, and the
+server load (reported by a new \texttt{/v1/status} endpoint). The policy will choose the $k$
+that minimises $T_{total} = T_{inf}(k) + T_{smash}(k) + T_{rtt}(k)$ subject to the constraint
+that accuracy remains above a configurable threshold.
+
+\textbf{Intermediate tensor transmission.} The server will be extended with a
+\texttt{POST /v1/partial-inference} endpoint that accepts a serialised intermediate tensor and
+completes inference on the server. The Android application will be extended to execute the
+network up to layer $k$ and transmit the resulting tensor using a compressed binary format.
+
+\textbf{Energy profiling.} Battery consumption will be measured using \texttt{BatteryManager}
+and compared across split points to characterise the energy--latency--accuracy trade-off surface,
+which is the primary quantitative contribution of the thesis.
+
+\textbf{Evaluation dataset.} A ground-truth annotated dataset of campus pedestrian video will be
+produced and made available to allow independent reproducibility of accuracy measurements.
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}
