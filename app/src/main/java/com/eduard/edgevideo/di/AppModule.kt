@@ -21,7 +21,9 @@ object AppModule {
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext ctx: Context): AppDatabase =
-        Room.databaseBuilder(ctx, AppDatabase::class.java, "edge_video.db").build()
+        Room.databaseBuilder(ctx, AppDatabase::class.java, "edge_video.db")
+            .fallbackToDestructiveMigration()
+            .build()
 
     @Provides
     fun providePendingEventDao(db: AppDatabase): PendingEventDao = db.pendingEventDao()

@@ -1,8 +1,14 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("com.google.devtools.ksp")
     id("com.google.dagger.hilt.android")
+}
+
+val localProps = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
 
 android {
@@ -17,6 +23,22 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField(
+            "String",
+            "TFLITE_MODEL_PATH",
+            "\"${localProps.getProperty("tflite.modelPath", "models/person_detection.tflite")}\""
+        )
+        buildConfigField(
+            "boolean",
+            "EVENTS_UPLOAD_ENABLED",
+            localProps.getProperty("events.uploadEnabled", "true")
+        )
+        buildConfigField(
+            "boolean",
+            "SPLIT_COMPUTING_ENABLED",
+            localProps.getProperty("split.computingEnabled", "false")
+        )
     }
 
     buildTypes {
@@ -40,6 +62,7 @@ android {
 
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
 
     packaging {

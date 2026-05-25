@@ -4,101 +4,151 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Context
 
-Dissertation project: **split computing for pedestrian detection** — a pipeline that distributes a neural network between an Android edge device and a central server. This semester implements a **static split mechanism** (Phase 1): the full model runs on-device via TFLite, and inference metadata is sent to a backend for logging and future evaluation.
+Dissertation project: **split computing for pedestrian detection** — a neural network (SSD MobileNet V1 COCO) is cut at a fixed layer. The Android device runs the head (layers 0–11, TFLite), sends a `[1, 19, 19, 512]` float32 feature map (~722 KB) to a FastAPI server, which runs the tail (SSD postprocessor + NMS) and returns detections. At startup, both paths are benchmarked and the faster one is used for the session (static adaptation).
 
-Phase 2 (future) will introduce dynamic split-point selection based on network latency, server load, and QoS feedback.
+### Phase status
 
-## Repository Layout
+#### ✅ Phase 1 — On-device baseline (DONE)
+- Full SSD MobileNet V1 COCO on Android via TFLite
+- CameraX → bitmap → inference → person count + confidence
+- NMS deduplication, 8-frame smoothing window
+- Room DB + WorkManager + Retrofit upload pipeline
+- `events.uploadEnabled` and `tflite.modelPath` configurable via `local.properties`
 
-- `app/` — Android application (Kotlin, CameraX, TFLite, Retrofit)
-- `server_stub/` — FastAPI stub that receives inference events (`POST /v1/inference-events`)
+#### ✅ Phase 2 — Model split (DONE)
+- `tools/split_model.py` exports `head.tflite` and verifies tail runs
+- Server `POST /v1/split-inference` loads frozen graph at startup, accepts raw tensor bytes, returns detections JSON
+- Android split detector runs head TFLite, POSTs feature map, parses response
+- Per-frame metrics: `headLatencyMs`, `networkRttMs`, `serverInferenceMs`, `inferenceMode`
+- `AdaptationBenchmark` runs 5 frames through each path at startup, picks lower median latency, sets `useSplitMode` for the session
+- `split.computingEnabled` flag in `local.properties` gates the whole split path
 
-## Build & Run Commands
+#### ⬜ Phase 3 — Additional metrics (FUTURE)
+- Energy consumption via Android `BatteryManager`
+- Actual bytes transferred per frame
+- CPU/thermal state logging
 
-### Android
+## Repository layout
 
-```bash
-# Build debug APK (from repo root)
-./gradlew :app:assembleDebug
-
-# Install on connected device/emulator
-./gradlew :app:installDebug
-
-# Run unit tests
-./gradlew :app:test
-
-# Run instrumented tests (requires running emulator)
-./gradlew :app:connectedAndroidTest
+```
+app/                  Android app
+  src/main/
+    assets/models/    TFLite model files (not in git for large files)
+    java/.../
+      inference/      TFLitePersonDetector, SplitPersonDetector, AdaptationBenchmark, DetectionResult
+      data/model/     InferenceEvent, SplitInferenceResponse
+      data/local/     Room DB, DAO, entity
+      data/network/   Retrofit API, EventPublisher, NetworkModule
+      worker/         UploadWorker (WorkManager)
+      di/             Hilt AppModule
+      camera/         ImageProxyBitmapConverter
+server_stub/          FastAPI server
+  main.py             All endpoints + TF1 tail graph loader
+  frozen_inference_graph.pb   SSD MobileNet V1 COCO tail (not in git)
+tools/
+  split_model.py      Splits frozen graph → head.tflite + verifies tail
+  requirements.txt    tensorflow==2.12.0, numpy
 ```
 
-Toolchain: Gradle 8.11.1, AGP 8.9.1, Kotlin 2.1.20, compileSdk 36, minSdk 26, JVM target 17.
+## Build & run
 
-### Server stub
+### Android (Windows)
+```powershell
+.\gradlew.bat :app:assembleDebug
+.\gradlew.bat :app:installDebug
+```
 
+### Android (from WSL/Linux — use cmd.exe wrapper)
+```bash
+cmd.exe /c "cd C:\path\to\project && gradlew.bat :app:assembleDebug"
+```
+
+Toolchain: Gradle 8.11.1, AGP 8.9.1, Kotlin 2.1.20, compileSdk 36, minSdk 26, JVM 17.
+
+### Server
 ```bash
 cd server_stub
-python -m venv .venv
-source .venv/bin/activate          # Linux/macOS
-# .\.venv\Scripts\Activate.ps1    # Windows PowerShell
-
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn main:app --host 0.0.0.0 --port 8000 --reload
-
-# Run tests
 python -m pytest -q
+```
+
+### Model split tool
+```bash
+cd tools
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python split_model.py
 ```
 
 ## Architecture
 
-### Android data flow
-
+### Android data flow — on-device mode
 ```
-CameraX ImageAnalysis
-  → ImageProxyBitmapConverter   (YUV/JPEG → Bitmap)
-  → TFLitePersonDetector        (runs model, returns DetectionResult)
-  → MainActivity                (builds InferenceEvent, updates UI)
-  → EventPublisher              (inserts to Room DB, enqueues WorkManager job)
-  → UploadWorker (WorkManager)  (reads DB, measures RTT, retries on failure)
-  → InferenceApi (Retrofit)     → POST /v1/inference-events
+CameraX → ImageProxyBitmapConverter → TFLitePersonDetector → MainActivity
+  → InferenceEvent → EventPublisher → Room DB → UploadWorker → POST /v1/inference-events
 ```
 
-Every 5th camera frame is analysed (frames 1–4 are dropped in the analyser to reduce CPU load).
+### Android data flow — split mode
+```
+CameraX → ImageProxyBitmapConverter → SplitPersonDetector
+  → head.tflite → [1,19,19,512] bytes → POST /v1/split-inference → detections JSON
+  → InferenceEvent (headLatencyMs, networkRttMs, serverInferenceMs) → EventPublisher → ...
+```
 
-### Key classes
+Every 5th frame is analysed; the rest are dropped to reduce CPU load.
 
-| File | Role |
-|------|------|
-| `inference/TFLitePersonDetector.kt` | Loads `assets/models/person_detection.tflite`, introspects tensor shapes at runtime, runs `runForMultipleInputsOutputs`. Confidence threshold: 0.35; person class ID: 0 (COCO convention). |
-| `inference/DetectionResult.kt` | Plain data: `detectedPersons`, `averageConfidence`, `latencyMs`. |
-| `data/model/InferenceEvent.kt` | DTO sent to the server. Includes `networkRttMs` (default 0 at insert; measured by `UploadWorker`). Matches the Pydantic model in `server_stub/main.py`. |
-| `data/local/PendingEventEntity.kt` | Room entity mirroring `InferenceEvent` with an auto-generated `id`. Includes `toEntity()` / `toInferenceEvent()` extension functions. |
-| `data/local/PendingEventDao.kt` | Room DAO: `insert`, `getAll`, `delete`, `count`. |
-| `data/local/AppDatabase.kt` | Room singleton (`edge_video.db`). |
-| `data/network/EventPublisher.kt` | Inserts event to Room, then enqueues a unique `UploadWorker` job with `CONNECTED` network constraint and exponential backoff (10 s minimum). |
-| `data/network/NetworkModule.kt` | Singleton Retrofit instance. **Change `BASE_URL` here** when switching between emulator (`http://10.0.2.2:8000/`) and a real device or ngrok tunnel. |
-| `worker/UploadWorker.kt` | `@HiltWorker`. Reads all pending Room rows, POSTs each one, measures RTT, deletes on success. Logs structured metrics to logcat tag `METRICS`: `frame=X inferenceMs=Y networkRttMs=Z persons=N confidence=C`. Returns `Result.retry()` on any failure. |
-| `di/AppModule.kt` | Hilt `@Module` (SingletonComponent). Provides `AppDatabase`, `PendingEventDao`, `InferenceApi`, and `WorkManager`. |
-| `EdgeVideoApp.kt` | `@HiltAndroidApp` Application. Implements `Configuration.Provider` to supply `HiltWorkerFactory` — required so Hilt can inject into `UploadWorker`. The manifest disables WorkManager's default `InitializationProvider` to allow this. |
-| `camera/ImageProxyBitmapConverter.kt` | Converts `ImageProxy` to `Bitmap` (handles YUV_420_888 and JPEG). |
+### Adaptation
+`AdaptationBenchmark` runs on `lifecycleScope` at startup when `SPLIT_COMPUTING_ENABLED=true`. It sends 2 warmup + 5 measured synthetic frames through each path, computes the median latency, and writes the winner to `@Volatile useSplitMode` in `MainActivity`. Frames during benchmarking use on-device mode as safe default.
 
-### Server stub
+### Server endpoints
+- `GET /health` — event count
+- `POST /v1/inference-events` — store metrics record (202)
+- `GET /v1/inference-events` — retrieve all records
+- `POST /v1/split-inference` — accept 722 KB float32 tensor, run TF1 tail, return detections JSON
 
-`server_stub/main.py` — SQLite-backed via SQLAlchemy (`inference_events.db` in `server_stub/`). `DATABASE_URL` env var overrides the path (used by tests with `sqlite:///:memory:`). Endpoints:
-- `GET /health` — returns event count
-- `POST /v1/inference-events` — appends event, returns 202
-- `GET /v1/inference-events` — returns all stored events
+The tail graph is loaded once at startup into a persistent `tf.Session`. The server feeds both `image_tensor` (dummy uint8) and the split layer tensor, so postprocessor side-inputs are satisfied while head computation is bypassed.
 
-### TFLite model
+## Key configuration (local.properties)
 
-Place the model at `app/src/main/assets/models/person_detection.tflite`. The detector introspects tensor shapes at runtime so it is compatible with any SSD/MobileNet-style model that outputs boxes `[1, N, 4]`, scores `[1, N]`, classes `[1, N]`, and count `[1]`. The app runs without a model but returns zero detections.
+```properties
+tflite.modelPath=models/coco_ssd_mobilenet_v1_google.tflite
+events.uploadEnabled=false      # true to upload to server
+split.computingEnabled=true     # true to run benchmark + enable split path
+```
 
 ## Network URL
 
-`NetworkModule.BASE_URL` is hardcoded. Switch it to:
-- `http://10.0.2.2:8000/` for Android emulator (host loopback)
-- Your LAN IP (e.g. `http://192.168.x.x:8000/`) for a physical device
-- An ngrok/tunnel URL when the server is remote
+Change `BASE_URL` in `NetworkModule.kt`:
+- `http://10.0.2.2:8000/` — Android emulator
+- `http://192.168.x.x:8000/` — physical device on same Wi-Fi
+- ngrok URL — remote server
 
-## Dissertation Evaluation Targets
+## Logcat tags
 
-The system must measure per-frame: inference latency, network transmission time, detected person count, and average confidence. These fields are already present in `InferenceEvent`. Future work will add energy consumption and network bandwidth metrics.
+| Tag | Content |
+|-----|---------|
+| `AdaptationBenchmark` | Benchmark per-round latencies and final mode decision |
+| `SplitDetector` | Per-frame: headMs, netMs, serverMs, persons, confidence |
+| `TFLiteDetector` | Per-frame on-device tensor debug info |
+| `METRICS` | Upload worker: frame, inferenceMs, networkRttMs, persons, confidence |
+
+## InferenceEvent fields
+
+`inferenceLatencyMs` = head-only time in split mode, full inference time in on-device mode.
+`networkRttMs` = full HTTP round-trip in split mode, 0 in on-device mode.
+`headLatencyMs`, `serverInferenceMs`, `inferenceMode` — split mode only, 0/"on_device" otherwise.
+
+## Model details
+
+- Split layer: `FeatureExtractor/MobilenetV1/MobilenetV1/Conv2d_11_pointwise/Relu6`
+- Feature map: `[1, 19, 19, 512]` float32 = 722 KB per frame
+- Person class ID: 1 in TF1 frozen graph (1-indexed COCO); 0 in TFLite post-processed models
+- Confidence threshold: 0.35
+- NMS IoU threshold: 0.5
+- Detection capacity: introspected at runtime from output tensor shape
+
+## Dissertation evaluation targets
+
+Per-frame measurements already captured: `inferenceLatencyMs`, `headLatencyMs`, `networkRttMs`, `serverInferenceMs`, `detectedPersons`, `averageConfidence`, `inferenceMode`. These allow direct on-device vs split comparison from the server DB.

@@ -9,15 +9,29 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.eduard.edgevideo.data.local.PendingEventDao
 import com.eduard.edgevideo.data.local.toEntity
+import com.eduard.edgevideo.BuildConfig
 import com.eduard.edgevideo.data.model.InferenceEvent
 import com.eduard.edgevideo.worker.UploadWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 class EventPublisher @Inject constructor(
     private val dao: PendingEventDao,
     private val workManager: WorkManager,
 ) {
+    init {
+        if (!BuildConfig.EVENTS_UPLOAD_ENABLED) {
+            CoroutineScope(Dispatchers.IO).launch {
+                dao.deleteAll()
+                workManager.cancelUniqueWork(WORK_NAME)
+            }
+        }
+    }
+
     suspend fun publish(event: InferenceEvent) {
+        if (!BuildConfig.EVENTS_UPLOAD_ENABLED) return
         dao.insert(event.toEntity())
         enqueueUpload()
     }

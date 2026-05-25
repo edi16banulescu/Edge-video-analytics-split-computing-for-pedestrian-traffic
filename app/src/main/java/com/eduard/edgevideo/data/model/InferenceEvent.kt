@@ -10,5 +10,9 @@ data class InferenceEvent(
     val averageConfidence: Float,
     val appVersion: String = "0.1.0-mvp",
     val networkRttMs: Long = 0,
+    // Split-mode breakdown (0 for on-device mode)
+    val headLatencyMs: Long = 0,
+    val serverInferenceMs: Long = 0,
+    val inferenceMode: String = "on_device",  // "on_device" | "split"
 )
 

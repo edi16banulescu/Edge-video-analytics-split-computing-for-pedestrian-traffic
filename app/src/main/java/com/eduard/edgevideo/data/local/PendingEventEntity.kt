@@ -16,6 +16,9 @@ data class PendingEventEntity(
     val averageConfidence: Float,
     val appVersion: String,
     val networkRttMs: Long = 0,
+    val headLatencyMs: Long = 0,
+    val serverInferenceMs: Long = 0,
+    val inferenceMode: String = "on_device",
 )
 
 fun InferenceEvent.toEntity() = PendingEventEntity(
@@ -28,6 +31,9 @@ fun InferenceEvent.toEntity() = PendingEventEntity(
     averageConfidence = averageConfidence,
     appVersion = appVersion,
     networkRttMs = networkRttMs,
+    headLatencyMs = headLatencyMs,
+    serverInferenceMs = serverInferenceMs,
+    inferenceMode = inferenceMode,
 )
 
 fun PendingEventEntity.toInferenceEvent() = InferenceEvent(
@@ -40,4 +46,7 @@ fun PendingEventEntity.toInferenceEvent() = InferenceEvent(
     averageConfidence = averageConfidence,
     appVersion = appVersion,
     networkRttMs = networkRttMs,
+    headLatencyMs = headLatencyMs,
+    serverInferenceMs = serverInferenceMs,
+    inferenceMode = inferenceMode,
 )

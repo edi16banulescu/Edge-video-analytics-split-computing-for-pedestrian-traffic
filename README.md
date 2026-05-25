@@ -1,118 +1,115 @@
-# Edge Video Analytics - Split Computing for Pedestrian Traffic
+# Edge Video Analytics — Split Computing for Pedestrian Detection
 
-Phase 1 focuses on a practical MVP:
-- Android app runs local person detection with TFLite.
-- App sends inference metadata to a server API.
-- Backend is currently a mock `FastAPI` stub to unblock development.
+Dissertation project. A neural network is split between an Android device and a server: the device runs the first half (feature extraction), sends a compact intermediate tensor over the network, and the server runs the second half (detection). At startup the system benchmarks both paths and picks the faster one for the session.
 
-## Repository Structure
+## How it works
 
-- `app/` - Android application (CameraX + TFLite + Retrofit)
-- `server_stub/` - temporary API server for `/v1/inference-events`
-- `settings.gradle.kts`, `build.gradle.kts` - Android project build files
-
-## Phase 1 MVP Scope
-
-1. Capture camera frames on Android.
-2. Run local inference using `assets/models/person_detection.tflite`.
-3. Build compact inference event payload.
-4. Send payload to backend (`POST /v1/inference-events`).
-5. Queue events locally when network/server is unavailable, then retry.
-
-## Android App Notes
-
-- Package: `com.eduard.edgevideo`
-- Main screen file: `app/src/main/java/com/eduard/edgevideo/MainActivity.kt`
-- Detector file: `app/src/main/java/com/eduard/edgevideo/inference/TFLitePersonDetector.kt`
-- Network base URL is currently set to emulator host:
-  - `http://10.0.2.2:8000/`
-  - Change in `app/src/main/java/com/eduard/edgevideo/data/network/NetworkModule.kt` when testing on real device.
-
-## Build / Run Requirements
-
-- Android Studio with the bundled JDK, or any JDK 17+ compatible with Gradle.
-- Android SDK installed with `android-36` available in `local.properties` setup.
-- A running emulator or a USB-connected device with Developer Options + USB debugging enabled.
-
-Current validated toolchain in this workspace:
-- Gradle: `8.11.1`
-- Android Gradle Plugin: `8.9.1`
-- Kotlin Android plugin: `2.1.20`
-
-## Current Device / Emulator Notes
-
-- For the emulator, `10.0.2.2` points to your host machine, so the mock server can run locally.
-- For a physical device, replace the base URL with your PC LAN IP in `NetworkModule.kt`.
-- If Android Studio says “no target device found”, start an emulator from Device Manager or connect a phone and enable USB debugging.
-- The camera preview requires runtime permission; if prompted, allow it.
-
-### Add Model File
-
-Put your model at:
-- `app/src/main/assets/models/person_detection.tflite`
-
-The app starts even without the model, but inference results stay zero until the model exists.
-
-## Mock Server (Current Backend)
-
-Server code: `server_stub/main.py`
-
-### API Contract v0
-
-`POST /v1/inference-events`
-
-Example payload:
-
-```json
-{
-  "sessionId": "f6f1f530-b670-4c4a-9fcb-1c39af8be645",
-  "deviceId": "android-device-id",
-  "timestampEpochMs": 1710000000000,
-  "frameIndex": 120,
-  "inferenceLatencyMs": 34,
-  "detectedPersons": 2,
-  "averageConfidence": 0.81,
-  "appVersion": "0.1.0-mvp"
-}
+```
+Camera → [Device: MobileNet head] → 722 KB feature map → [Server: SSD tail] → person count
+                    ↕
+              on-device fallback (full model, no network needed)
 ```
 
-## Quick Start
+The split point is after layer 11 of MobileNet V1, producing a `[1, 19, 19, 512]` float32 tensor. The server feeds this directly into the frozen TF1 graph, skipping the head entirely.
 
-### 1) Run mock server
+## Repository layout
 
-```powershell
-Set-Location "C:\Users\Eduard\Desktop\FACULTATE\Edge-video-analytics-split-computing-for-pedestrian-traffic\server_stub"
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+```
+app/                  Android app (Kotlin, CameraX, TFLite, Retrofit, Room)
+server_stub/          FastAPI inference server (TF1 tail graph + event storage)
+tools/                Python scripts for model splitting
+  split_model.py      Exports head.tflite and frozen_inference_graph.pb
+  requirements.txt
+```
+
+## Quick start
+
+### 1. Split the model (one-time)
+
+```bash
+cd tools
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python split_model.py
+# Outputs: head.tflite → copy to app/src/main/assets/models/
+#          frozen_inference_graph.pb → copy to server_stub/
+```
+
+### 2. Start the server
+
+```bash
+cd server_stub
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
 uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-### 2) Validate mock server tests
+The server loads the tail model on startup. Check the console for `[tail] Loaded frozen graph`.
 
-```powershell
-Set-Location "C:\Users\Eduard\Desktop\FACULTATE\Edge-video-analytics-split-computing-for-pedestrian-traffic\server_stub"
-.\.venv\Scripts\Activate.ps1
-python -m pytest -q
+### 3. Configure and run the Android app
+
+Edit `local.properties`:
+
+```properties
+tflite.modelPath=models/coco_ssd_mobilenet_v1_google.tflite
+events.uploadEnabled=true
+split.computingEnabled=true   # false = on-device only, no benchmark
 ```
 
-### 3) Run Android app
+Set the server URL in `app/src/main/java/com/eduard/edgevideo/data/network/NetworkModule.kt`:
+- Emulator: `http://10.0.2.2:8000/`
+- Physical device (same Wi-Fi): your PC's LAN IP
+- Remote: an ngrok tunnel URL
 
-- Open project root in Android Studio.
-- Let Gradle sync.
-- Add the TFLite model to `app/src/main/assets/models/person_detection.tflite`.
-- Run on emulator/device with camera permission.
-
-Or from terminal:
+Build and run from Android Studio, or:
 
 ```powershell
-Set-Location "C:\Users\Eduard\Desktop\FACULTATE\Edge-video-analytics-split-computing-for-pedestrian-traffic"
-.\gradlew.bat clean :app:assembleDebug
+.\gradlew.bat :app:assembleDebug
 ```
 
-## Suggested Next Steps
+## Server API
 
-1. Replace simple in-memory queue with Room + WorkManager for robust offline delivery.
-2. Add ONNX runtime option behind an `InferenceEngine` interface for comparison.
-3. Add energy/network measurement logging for thesis evaluation metrics.
-4. Introduce adaptive split policy module in Phase 2 (latency/QoS feedback loop).
+| Endpoint | Description |
+|----------|-------------|
+| `GET /health` | Event count + status |
+| `POST /v1/inference-events` | Store a per-frame metrics record |
+| `GET /v1/inference-events` | Retrieve all stored records |
+| `POST /v1/split-inference` | Accept 722 KB feature map, run tail, return detections |
+
+`POST /v1/split-inference` expects `Content-Type: application/octet-stream` with exactly `1 × 19 × 19 × 512 × 4` bytes (little-endian float32).
+
+## Per-frame metrics
+
+Every analysed frame produces a record with:
+
+| Field | Description |
+|-------|-------------|
+| `inferenceLatencyMs` | On-device inference time (head only in split mode) |
+| `networkRttMs` | Full HTTP round-trip (split mode only) |
+| `headLatencyMs` | Head TFLite time (split mode only) |
+| `serverInferenceMs` | Server-reported tail inference time |
+| `inferenceMode` | `"on_device"` or `"split"` |
+| `detectedPersons` | Person count after NMS |
+| `averageConfidence` | Mean score of kept detections |
+
+Query both modes for comparison:
+
+```bash
+sqlite3 server_stub/inference_events.db \
+  "SELECT inferenceMode, round(avg(inferenceLatencyMs),1), round(avg(networkRttMs),1), round(avg(detectedPersons),1)
+   FROM inference_events GROUP BY inferenceMode;"
+```
+
+## Logcat tags
+
+| Tag | Content |
+|-----|---------|
+| `AdaptationBenchmark` | Startup benchmark results and chosen mode |
+| `SplitDetector` | Per-frame split metrics |
+| `TFLiteDetector` | Per-frame on-device detection details |
+| `METRICS` | Upload worker: frame index, latencies, person count |
+
+## Toolchain
+
+- Gradle 8.11.1 · AGP 8.9.1 · Kotlin 2.1.20 · compileSdk 36 · minSdk 26 · JVM 17
+- Python 3.10 · TensorFlow 2.12 · FastAPI 0.115 · SQLAlchemy 2.0

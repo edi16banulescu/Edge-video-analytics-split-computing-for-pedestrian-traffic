@@ -18,4 +18,7 @@ interface PendingEventDao {
 
     @Query("SELECT COUNT(*) FROM pending_events")
     suspend fun count(): Int
+
+    @Query("DELETE FROM pending_events")
+    suspend fun deleteAll()
 }
